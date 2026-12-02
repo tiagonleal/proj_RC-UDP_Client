@@ -11,12 +11,9 @@
 #include <sys/stat.h>
 
 struct addrinfo hints;
-int errcode;
-ssize_t n;
 
 //Struct para as funções saberem o estado da sessão
 typedef struct Session {
-    int fd_tcp;
     struct addrinfo *res;
     char peerport[16];
     char uid[7];
@@ -26,9 +23,9 @@ typedef struct Session {
     char *port;
 } Session;
 
+enum {NOT_LOGGEDIN, NOT_REGISTERED, WRONG_PASSWORD};
+
 //Getaddrinfo tem de ser ajustado
-//variáveis globais têm de ser revistas
-//error(1) só pode existir no main
 
 int udp_comms(Session *s, char* message, char* answer, size_t m_size){
 
@@ -56,7 +53,7 @@ int udp_comms(Session *s, char* message, char* answer, size_t m_size){
     for(int attempt = 0; attempt < 3; attempt++){ //Three attempts, each with a 5 second timeout.
         n = sendto(fd_udp, message, lenght, 0, s->res->ai_addr, s->res->ai_addrlen);
         if(n == -1) {
-            perror("Error sending message\n");
+            perror("Error sending message");
             continue;
         }
 
@@ -64,7 +61,7 @@ int udp_comms(Session *s, char* message, char* answer, size_t m_size){
 
         n = recvfrom(fd_udp, answer, m_size - 1, 0, (struct sockaddr*)&addr, &addrlen);
         if(n == -1){
-            perror("Error receiving message\n");
+            perror("Error receiving message");
             continue;
         }
 
@@ -74,7 +71,7 @@ int udp_comms(Session *s, char* message, char* answer, size_t m_size){
         return n;
     }
 
-    perror("Error in communication\n");
+    perror("Error in communication");
 
     close(fd_udp);  
     return -1;
@@ -82,23 +79,55 @@ int udp_comms(Session *s, char* message, char* answer, size_t m_size){
 
 int tcp_comms(Session* s, char* message, char* answer, size_t m_size){
 
-    s->fd_tcp= socket(AF_INET, SOCK_STREAM, 0);
+    int errcode;
+    ssize_t n;
 
-    if(s->fd_tcp == -1)exit(1);
+    int fd_tcp= socket(AF_INET, SOCK_STREAM, 0);
+    struct addrinfo hints_tcp, *res;
 
-    memset(&hints, 0, sizeof hints);
+    if(fd_tcp == -1){
+        perror("socket");
+        return -1;
+    }
 
-    hints.ai_family = AF_INET; //IPv4
+    struct timeval tv;
+    tv.tv_sec = 5;
+    tv.tv_usec = 0;
 
-    hints.ai_socktype = SOCK_STREAM; //TCP socket
+    if(setsockopt(fd_tcp, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) == -1){
+        perror("setsockopt");
+        close(fd_tcp);
+        return -1;
+    }
 
-    errcode = getaddrinfo(s->ip, s->port, &hints, &s->res);
+    if(setsockopt(fd_tcp, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv)) == -1){
+        perror("setsockopt");
+        close(fd_tcp);
+        return -1;
+    }
 
-    if (errcode != 0) exit(1);
+    memset(&hints_tcp, 0, sizeof hints_tcp);
 
-    errcode = connect(s->fd_tcp, s->res->ai_addr, s->res->ai_addrlen);
+    hints_tcp.ai_family = AF_INET; //IPv4
 
-    if (errcode == -1) exit(1);
+    hints_tcp.ai_socktype = SOCK_STREAM; //TCP socket
+
+    errcode = getaddrinfo(s->ip, s->port, &hints_tcp, &res);
+
+    if (errcode != 0){
+        printf("Error\n");
+        close(fd_tcp);
+        return -1;
+    }
+
+    errcode = connect(fd_tcp, res->ai_addr, res->ai_addrlen);
+    freeaddrinfo(res);
+
+    if (errcode == -1){
+        perror("connect");
+        close(fd_tcp);
+        return -1;
+    }
 
     int lenght = strlen(message);
 
@@ -106,13 +135,13 @@ int tcp_comms(Session* s, char* message, char* answer, size_t m_size){
 
     while (total_sent < lenght) {
 
-        n = write(s->fd_tcp, message + total_sent, lenght - total_sent);
+        n = write(fd_tcp, message + total_sent, lenght - total_sent);
 
         if (n <= 0) {
 
             perror("Error writing");
 
-            close(s->fd_tcp);
+            close(fd_tcp);
 
             return -1;
 
@@ -126,13 +155,13 @@ int tcp_comms(Session* s, char* message, char* answer, size_t m_size){
 
     while (total_received < (int)m_size - 1) {
 
-        n = read(s->fd_tcp, answer + total_received, (int)m_size - 1 - total_received);
+        n = read(fd_tcp, answer + total_received, (int)m_size - 1 - total_received);
 
         if (n < 0) {
 
             perror("Error reading");
 
-            close(s->fd_tcp);
+            close(fd_tcp);
 
             return -1;
 
@@ -154,11 +183,12 @@ int tcp_comms(Session* s, char* message, char* answer, size_t m_size){
 
     answer[total_received] = '\0';
 
-    close(s->fd_tcp);
+    close(fd_tcp);
 
     return total_received;
 
 }
+
 int valid_chars(const char *str, int len){
     for (int i = 0; i < len; i++){
         char c = str[i];
@@ -166,6 +196,59 @@ int valid_chars(const char *str, int len){
             return 0;
     }
     return 1;
+}
+
+int valid_port(const char* arg){
+    if (strlen(arg) <= 5 && strspn(arg, "0123456789") == strlen(arg)){
+        int p = atoi(arg);
+        if (p < 1 || p > 65535) {
+            return 0;
+        }
+        return 1;
+    }
+    else{
+        return 0;
+    }
+}
+
+int valid_filename(const char* filename){
+
+    if (strlen(filename) > 24){
+        printf("File name too big\n");
+        return 0;
+    }
+
+    char* dot = strrchr(filename, '.');
+    if (dot == NULL || dot == filename || strlen(dot + 1) != 3 || !valid_chars(filename, dot - filename)){
+        printf("Invalid File Name\n");
+        return 0;
+    }
+
+    for (int i = 1; i <= 3; i++){
+        if (!isalnum((unsigned char)dot[i])){
+            printf("Invalid File Name\n");
+            return 0;
+        }
+    }
+
+    return 1;
+}
+
+
+void invalidate_session(Session* s, int reason){
+    s->logged_in = 0;
+    switch(reason){
+        case NOT_LOGGEDIN:
+            printf("Session expired. Log in again.\n");
+            break;
+        case NOT_REGISTERED:
+            printf("User not registered. Log in again.\n");
+            break;
+        case WRONG_PASSWORD:
+            printf("Wrong password. Log in again.\n");
+            break;  
+    }
+    return;
 }
 
 
@@ -221,7 +304,13 @@ void login(Session* s, char* input){
     code = udp_comms(s, msg, resposta, sizeof(resposta));
     if(code < 0) return;
 
-    if(sscanf(resposta, "%7s %7s", codigo, estado) !=2) return;
+    int n = sscanf(resposta, "%7s %7s", codigo, estado);
+    if (n == 1 && strcmp(codigo, "ERR") == 0) {
+        printf("Protocol Error\n");
+        return;
+    }
+    
+    if (n != 2) return;
 
     
     if(strcmp(codigo, "RLI") != 0) {
@@ -272,16 +361,16 @@ void logout(Session* s){
 
         if (sscanf(resposta, "%7s %7s", codigo, estado) != 2) return;
         if (strcmp(codigo, "RLO") != 0) {
-            printf("Error");
+            printf("Error\n");
             return;
         }
         if (strcmp(estado, "OK") == 0){
             printf("Logged out Succesfully\n");
             s->logged_in = 0;
         }
-        else if (strcmp(estado, "NLG") == 0) printf("User not logged in\n");
-        else if (strcmp(estado, "UNR") == 0) printf("User not registered\n");
-        else if (strcmp(estado, "WRP") == 0) printf("Wrong password\n");
+        else if (strcmp(estado, "NLG") == 0) invalidate_session(s, NOT_LOGGEDIN);
+        else if (strcmp(estado, "UNR") == 0) invalidate_session(s,NOT_REGISTERED);
+        else if (strcmp(estado, "WRP") == 0) invalidate_session(s, WRONG_PASSWORD);
         else if(strcmp(estado, "ERR") == 0) printf("Protocol error\n");
         else printf("Unknown server response\n");
 }
@@ -305,16 +394,16 @@ void unregister(Session* s){
 
     if (sscanf(resposta, "%7s %7s", codigo, estado) != 2) return;
     if (strcmp(codigo, "RUR") != 0) {
-        printf("Error"); 
+        printf("Error\n"); 
         return;
     }
     if (strcmp(estado, "OK") == 0){
         printf("Unregistered Succesfully\n");
         s->logged_in = 0;
     }
-    else if(strcmp(estado, "NOK") == 0) printf("User not logged in\n");
-    else if(strcmp(estado, "UNR") == 0) printf("User not registered\n");
-    else if(strcmp(estado, "WRP") == 0) printf("Wrong password\n");
+    else if(strcmp(estado, "NOK") == 0) invalidate_session(s, NOT_LOGGEDIN);
+    else if(strcmp(estado, "UNR") == 0) invalidate_session(s, NOT_REGISTERED);
+    else if(strcmp(estado, "WRP") == 0) invalidate_session(s, WRONG_PASSWORD);
     else if(strcmp(estado, "ERR") == 0) printf("Protocol error\n");
     else printf("Unknown server response\n");
 }
@@ -331,27 +420,12 @@ void publish(Session* s, char* input){
         return;
     }
 
-    if (strlen(filename) > 24){
-        printf("File name too big\n");
-        return;
-    }
-    char* dot = strrchr(filename, '.');
-    if (dot == NULL || dot == filename || strlen(dot + 1) != 3 || !valid_chars(filename, dot - filename)){
-        printf("Invalid File Name\n");
-        return;
-    }
+    if (!valid_filename(filename)) return;
 
-    for (int i = 1; i <= 3; i++){
-        if (!isalnum((unsigned char)dot[i])){
-            printf("Invalid File Name\n");
-            return;
-        }
-    }
     if (!valid_chars(label, strlen(label)) || strlen(label) > 20){
         printf("Invalid Label\n");
         return;
     }
-
     struct stat file_info;
     if (stat(filename, &file_info) != 0 || !S_ISREG(file_info.st_mode) ||
             file_info.st_size > 10000000 || file_info.st_size < 0) {
@@ -375,9 +449,9 @@ void publish(Session* s, char* input){
     }
     if (strcmp(answer_state, "OK") == 0) printf("Published Successfully\n");
     else if(strcmp(answer_state, "NOK") == 0) printf("Could not publish\n");
-    else if(strcmp(answer_state, "NLG") == 0) printf("User not logged in\n");
-    else if(strcmp(answer_state, "UNR") == 0) printf("User not registered\n");
-    else if(strcmp(answer_state, "WRP") == 0) printf("Wrong password\n");
+    else if(strcmp(answer_state, "NLG") == 0) invalidate_session(s, NOT_LOGGEDIN);
+    else if(strcmp(answer_state, "UNR") == 0) invalidate_session(s, NOT_REGISTERED);
+    else if(strcmp(answer_state, "WRP") == 0) invalidate_session(s, WRONG_PASSWORD);
     else if(strcmp(answer_state, "ERR") == 0) printf("Protocol error\n");
     else printf("Unknown error\n");
 }
@@ -388,6 +462,7 @@ void remove_resource(Session* s, char* filename){
         return;
     }
 
+    if (!valid_filename(filename)) return;
     char resposta[128];
     char msg[128];
     int code;
@@ -402,16 +477,16 @@ void remove_resource(Session* s, char* filename){
     if (sscanf(resposta, "%7s %7s", codigo, estado) != 2) return;
 
     if (strcmp(codigo, "RRM") != 0) {
-        printf("Error"); 
+        printf("Error\n"); 
         return;
     }
 
     if (strcmp(estado, "OK") == 0){
         printf("Resource removed Successfully\n");
     }
-    else if(strcmp(estado, "NLG") == 0) printf("User not logged in\n");
-    else if(strcmp(estado, "UNR") == 0) printf("User not registered\n");
-    else if(strcmp(estado, "WRP") == 0) printf("Wrong password\n");
+    else if(strcmp(estado, "NLG") == 0) invalidate_session(s, NOT_LOGGEDIN);
+    else if(strcmp(estado, "UNR") == 0) invalidate_session(s, NOT_REGISTERED);
+    else if(strcmp(estado, "WRP") == 0) invalidate_session(s, WRONG_PASSWORD);
     else if(strcmp(estado, "NOK") == 0) printf("Resource not published\n");
     else if(strcmp(estado, "ERR") == 0) printf("Protocol error\n");
     else printf("Unknown server response\n");
@@ -433,7 +508,7 @@ void list(Session* s){
     if (sscanf(resposta, "%7s %7s", codigo, estado) != 2) return;
 
     if (strcmp(codigo, "RLS") != 0) {
-        printf("Error"); 
+        printf("Error\n"); 
         return;
     }
 
@@ -477,17 +552,19 @@ void versions(Session* s, char* filename){
     char msg[128];
     int code;
 
-    char codigo[4];
-    char estado[4];
+    char codigo[8];
+    char estado[8];
+
+    if (!valid_filename(filename)) return;
 
     snprintf(msg, sizeof(msg), "VRS %s\n", filename);
     code = tcp_comms(s, msg, resposta, sizeof(resposta));
 
     if (code < 0) return;
-    if (sscanf(resposta, "%3s %3s", codigo, estado) != 2) return;
+    if (sscanf(resposta, "%7s %7s", codigo, estado) != 2) return;
 
         if (strcmp(codigo, "RVR") != 0) {
-        printf("Error"); 
+        printf("Error\n"); 
         return;
     }
 
@@ -647,6 +724,8 @@ void print_welcome(Session *s) {
 
 int main(int argc, char *argv[]){
 
+    int errcode;
+
     Session sessao;
     memset(&sessao, 0, sizeof(sessao));
 
@@ -655,22 +734,32 @@ int main(int argc, char *argv[]){
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-m") == 0 && i + 1 < argc) {
-            strcpy(sessao.peerport, argv[i + 1]);
+            if (valid_port(argv[i + 1])) strcpy(sessao.peerport, argv[i + 1]);
+            else {
+                printf("Invalid Peerport\n");
+                exit(1);
+            }
             i++;
         } else if (strcmp(argv[i], "-p") == 0 && i + 1 < argc) {
-            sessao.port = argv[i + 1];
+            if (valid_port(argv[i + 1])) sessao.port = argv[i + 1];
+            else {
+                printf("Invalid Port\n");
+                exit(1);
+            }
             i++;
         } else if (strcmp(argv[i], "-n") == 0 && i + 1 < argc) {
             sessao.ip = argv[i + 1];
             i++;
         }
+        else {
+            printf("Wrong arguments\nUsage: ./user -m peerport [-n DSIP] [-p DSport]\n");
+            exit(1);
+        }
     }
 
-    int p = atoi(sessao.peerport);
-    int dp = atoi(sessao.port);
-    if (sessao.peerport[0] == '\0' || p < 1 || p > 65535 || dp < 1 || dp > 65535) {
-        printf("Invalid Arguments\n");
-        exit(1);
+    if (sessao.peerport[0] == '\0') {
+        printf("Missing -m peerport\n");
+        exit(1); 
     }
 
     memset(&hints, 0, sizeof hints);
