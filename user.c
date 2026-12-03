@@ -9,8 +9,10 @@
 #include <stdio.h>
 #include <ctype.h>
 #include <sys/stat.h>
+#include <signal.h>
 
 #include "user_functions.h"
+#include "tcp_functions.h"
 
 struct addrinfo hints;
 
@@ -67,7 +69,6 @@ int udp_comms(Session *s, char* message, char* answer, size_t m_size){
 int tcp_comms(Session* s, char* message, char** answer){
 
     int errcode;
-    ssize_t n;
 
     int fd_tcp= socket(AF_INET, SOCK_STREAM, 0);
     struct addrinfo hints_tcp, *res;
@@ -96,7 +97,6 @@ int tcp_comms(Session* s, char* message, char** answer){
     memset(&hints_tcp, 0, sizeof hints_tcp);
 
     hints_tcp.ai_family = AF_INET; //IPv4
-
     hints_tcp.ai_socktype = SOCK_STREAM; //TCP socket
 
     errcode = getaddrinfo(s->ip, s->port, &hints_tcp, &res);
@@ -116,86 +116,14 @@ int tcp_comms(Session* s, char* message, char** answer){
         return -1;
     }
 
-    int lenght = strlen(message);
-
-    int total_sent = 0;
-
-    while (total_sent < lenght) {
-
-        n = write(fd_tcp, message + total_sent, lenght - total_sent);
-
-        if (n <= 0) {
-
-            perror("Error writing");
-
-            close(fd_tcp);
-
-            return -1;
-
-        }
-
-        total_sent += n;
-
-    }
-
-    size_t capacity = 128;
-    size_t total_received = 0;
-
-    char *buffer = malloc(capacity);
-
-    if (buffer == NULL){
-        printf("Memory allocation error\n");
+    if (write_all_tcp(fd_tcp, message, strlen(message)) == -1){
         close(fd_tcp);
         return -1;
     }
-
-    while (1){
-        if (total_received == capacity - 1){
-            char *temp = realloc(buffer, capacity * 2);
-            if (temp == NULL){
-                printf("Memory allocation error\n");
-                free(buffer);
-                close(fd_tcp);
-                return -1;
-            }
-            buffer = temp;
-            capacity *= 2;
-        }
-
-        n = read(fd_tcp, buffer + total_received, capacity - 1 - total_received);
-
-        if (n < 0) {
-            perror("Error reading");
-            free(buffer);
-            close(fd_tcp);
-            return -1;
-
-        } else if (n == 0) {
-            break; // Connection closed
-
-        }
-
-        total_received += n;
-
-        if (memchr(buffer, '\n', total_received) != NULL){
-            break;
-        }
-    }
-
-    if (memchr(buffer, '\n', total_received) == NULL){
-        printf("Incomplete server response\n");
-        free(buffer);
-        close(fd_tcp);
-        return -1;
-    }
-
-    buffer[total_received] = '\0';
-    *answer = buffer;
-
+    
+    size_t total_received = read_line_tcp(fd_tcp, &answer);
     close(fd_tcp);
-
     return total_received;
-
 }
 
 void commands (Session *s) {
@@ -273,6 +201,8 @@ int main(int argc, char *argv[]){
 
     Session sessao;
     memset(&sessao, 0, sizeof(sessao));
+
+    signal(SIGPIPE, SIG_IGN); // LEAL, NSEI SE TA BEM OU NAO, TEMOS DE REVER ISTO
 
     sessao.ip = "tejo.tecnico.ulisboa.pt"; 
     sessao.port = "59000"; //Default values, can be changed by user input
