@@ -1,0 +1,150 @@
+#include <unistd.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+
+#include "user_functions.h"
+#include "tcp_server.h"
+#include "tcp_functions.h"
+
+int tcp_server_init(Session* s){
+
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+
+    if (fd == -1){
+        perror("socket");
+        return -1;
+    }
+
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    addr.sin_port = htons(atoi(s->peerport));
+
+    if (bind(fd, (struct sockaddr*)&addr, sizeof(addr)) == -1){
+        perror("bind");
+        close(fd);
+        return -1;
+    }
+
+    if (listen(fd, 5) == -1){
+        perror("listen");
+        close(fd);
+        return -1;
+    }
+
+    return fd;
+}
+
+int tcp_server_accept(int fd){
+
+    int newfd = accept(fd, NULL, NULL);
+
+    if (newfd == -1){
+        perror("accept");
+        return -1;
+    }
+
+    return newfd;
+}
+
+int handle_get_request(int fd_client){
+    char *buffer = NULL;
+    char codigo[8];
+    char filename[128];
+    char extra;
+
+    int total_received = read_line_tcp(fd_client, &buffer);
+    if (total_received < 0) return -1;
+    
+
+    if (sscanf(buffer, "%7s", codigo) != 1){
+        write(fd_client, "ERR\n", 4);
+        return -1;
+    }
+
+    if (strcmp(codigo, "GET") != 0){
+        write(fd_client, "ERR\n", 4);
+        return -1;
+    }
+
+    if (sscanf(buffer, "%7s %127s %c", codigo, filename, &extra) != 2){
+        write(fd_client, "RGT ERR\n", 8);
+        return -1;
+    }
+
+    if (!valid_filename(filename)){
+        write(fd_client, "RGT ERR\n", 8);
+        return -1;
+    }
+
+    return send_file(fd_client, filename);
+}
+
+int send_file(int fd_client, const char* filename){
+    int fd_file = open(filename, O_RDONLY);
+    
+    if (fd_file == -1){
+        if (write_all_tcp(fd_client, "RGT NOK\n", 8) == -1)
+            return -1;
+        return 0;
+    }
+
+    struct stat file_info;
+    if (fstat(fd_file, &file_info) != 0 || !S_ISREG(file_info.st_mode) ||
+            file_info.st_size > 10000000 || file_info.st_size < 0){
+                close(fd_file);
+                if (write_all_tcp(fd_client, "RGT NOK\n", 8) == -1) return -1;
+                return 0;
+    }
+    off_t file_size = file_info.st_size;
+
+    char msg[128];
+    snprintf(msg, sizeof(msg), "RGT OK %ld ", file_size);
+
+    if (write_all_tcp(fd_client, msg, strlen(msg)) == -1){
+        close(fd_file);
+        return -1;
+    }
+
+    // Preparar para enviar o ficheiro
+    char buffer[4096];
+    off_t total_sent = 0;
+    ssize_t n;
+    size_t to_read = sizeof(buffer);
+    if (file_size < (off_t)sizeof(buffer)) to_read = (size_t)file_size;
+
+    while (total_sent < file_size){
+        n = read(fd_file, buffer, to_read);
+        if (n <= 0){
+            printf("Error reading\n");
+            close(fd_file);
+            return -1;
+        }
+        
+        if (write_all_tcp(fd_client, buffer, n) == -1){
+            close(fd_file);
+            return -1;
+        }
+        total_sent += n;
+        if (file_size - total_sent < (off_t)sizeof(buffer)){
+            to_read = (size_t)(file_size - total_sent);
+        }
+    }
+    if (write_all_tcp(fd_client, "\n", 1) == -1){
+        close(fd_file);
+        return -1;
+    }
+
+    close(fd_file);
+
+    return 1;
+}
