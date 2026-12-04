@@ -30,10 +30,11 @@ void publish(Session *s, char *input);
 void remove_resource(Session *s, char *filename);
 void list(Session *s);
 void versions(Session *s, char *filename);
+void get(Session *s, char *filename);
 
 // Auxiliary functions
 void print_welcome(Session *s);
-
+char* fetch_versions(Session *s, char *filename);
 int where(Session* s, char* filename, char* uid, char* ip, char* port);
 
 #endif

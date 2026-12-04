@@ -68,60 +68,16 @@ int udp_comms(Session *s, char* message, char* answer, size_t m_size){
 
 int tcp_comms(Session* s, char* message, char** answer){
 
-    int errcode;
+    int fd_tcp = tcp_connect(s->ip, s->port);
 
-    int fd_tcp= socket(AF_INET, SOCK_STREAM, 0);
-    struct addrinfo hints_tcp, *res;
-
-    if(fd_tcp == -1){
-        perror("socket");
-        return -1;
-    }
-
-    struct timeval tv;
-    tv.tv_sec = 5;
-    tv.tv_usec = 0;
-
-    if(setsockopt(fd_tcp, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) == -1){
-        perror("setsockopt");
-        close(fd_tcp);
-        return -1;
-    }
-
-    if(setsockopt(fd_tcp, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv)) == -1){
-        perror("setsockopt");
-        close(fd_tcp);
-        return -1;
-    }
-
-    memset(&hints_tcp, 0, sizeof hints_tcp);
-
-    hints_tcp.ai_family = AF_INET; //IPv4
-    hints_tcp.ai_socktype = SOCK_STREAM; //TCP socket
-
-    errcode = getaddrinfo(s->ip, s->port, &hints_tcp, &res);
-
-    if (errcode != 0){
-        printf("Error\n");
-        close(fd_tcp);
-        return -1;
-    }
-
-    errcode = connect(fd_tcp, res->ai_addr, res->ai_addrlen);
-    freeaddrinfo(res);
-
-    if (errcode == -1){
-        perror("connect");
-        close(fd_tcp);
-        return -1;
-    }
+    if (fd_tcp == -1) return -1;
 
     if (write_all_tcp(fd_tcp, message, strlen(message)) == -1){
         close(fd_tcp);
         return -1;
     }
     
-    size_t total_received = read_line_tcp(fd_tcp, &answer);
+    int total_received = read_line_tcp(fd_tcp, answer);
     close(fd_tcp);
     return total_received;
 }
@@ -189,6 +145,15 @@ void commands (Session *s) {
                 continue;
             }
             versions(s, filename);
+            continue;
+        }
+        else if(strcmp(command, "get") == 0){
+            char filename[128];
+            if(sscanf(input, "get %127s", filename) != 1) {
+                printf("Invalid get command\n");
+                continue;
+            }
+            get(s, filename);
             continue;
         }
         else printf("Invalid Command\n");

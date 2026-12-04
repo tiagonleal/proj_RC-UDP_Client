@@ -3,6 +3,10 @@
 #include <string.h>
 #include <stdio.h>
 #include <sys/types.h>
+#include <stddef.h>
+#include <sys/socket.h>
+#include <netdb.h>
+#include <sys/time.h>
 
 #include "tcp_functions.h"
 
@@ -104,4 +108,58 @@ int read_all_tcp(int fd, char* buffer, size_t size){
     }
 
     return 0;
+}
+
+int tcp_connect(const char* ip, const char* port){
+    
+    int errcode;
+
+    int fd_tcp= socket(AF_INET, SOCK_STREAM, 0);
+
+    if(fd_tcp == -1){
+        perror("socket");
+        return -1;
+    }
+
+    struct timeval tv;
+    tv.tv_sec = 5;
+    tv.tv_usec = 0;
+
+    if(setsockopt(fd_tcp, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) == -1){
+        perror("setsockopt");
+        close(fd_tcp);
+        return -1;
+    }
+
+    if(setsockopt(fd_tcp, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv)) == -1){
+        perror("setsockopt");
+        close(fd_tcp);
+        return -1;
+    }
+    
+    struct addrinfo hints_tcp, *res;
+
+    memset(&hints_tcp, 0, sizeof hints_tcp);
+
+    hints_tcp.ai_family = AF_INET; //IPv4
+    hints_tcp.ai_socktype = SOCK_STREAM; //TCP socket
+
+    errcode = getaddrinfo(ip, port, &hints_tcp, &res);
+
+    if (errcode != 0){
+        printf("Error\n");
+        close(fd_tcp);
+        return -1;
+    }
+
+    errcode = connect(fd_tcp, res->ai_addr, res->ai_addrlen);
+    freeaddrinfo(res);
+
+    if (errcode == -1){
+        perror("connect");
+        close(fd_tcp);
+        return -1;
+    }
+
+    return fd_tcp;
 }

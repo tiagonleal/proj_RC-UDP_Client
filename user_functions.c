@@ -9,8 +9,10 @@
 #include <stdio.h>
 #include <ctype.h>
 #include <sys/stat.h>
+#include <fcntl.h>
 
 #include "user_functions.h"
+#include "tcp_functions.h"
 
 enum {NOT_LOGGEDIN, NOT_REGISTERED, WRONG_PASSWORD};
 
@@ -43,7 +45,7 @@ int valid_filename(const char* filename){
         return 0;
     }
 
-    char* dot = strrchr(filename, '.');
+    const char* dot = strrchr(filename, '.');
     if (dot == NULL || dot == filename || strlen(dot + 1) != 3 || !valid_chars(filename, dot - filename)){
         printf("Invalid File Name\n");
         return 0;
@@ -58,7 +60,6 @@ int valid_filename(const char* filename){
 
     return 1;
 }
-
 
 void invalidate_session(Session* s, int reason){
     s->logged_in = 0;
@@ -369,76 +370,161 @@ void list(Session* s){
 }
 
 void versions(Session* s, char* filename){
-    char *resposta = NULL;
+    
+    
+    if (!valid_filename(filename)) return;
+
+    char *resposta = fetch_versions(s, filename);
+
+    if (!resposta) return;
+
+
+    printf("\nFILE VERSIONS: %s\n", filename);
+    printf("+--------+--------------+----------------------+--------------------------+--------------+\n");
+    printf("| %-6s | %-12s | %-20s | %-24s | %-12s |\n",
+        "UID", "Size (bytes)", "Label", "Publication Time", "Availability");
+    printf("+--------+--------------+----------------------+--------------------------+--------------+\n");
+
+    char *uid = strtok(resposta + 7, " \n");
+
+    while (uid != NULL) {
+
+        char *size = strtok(NULL, " \n");
+        char *label = strtok(NULL, " \n");
+        char *publication_time = strtok(NULL, " \n");
+        char *availability = strtok(NULL, " \n");
+
+        if (size == NULL || label == NULL ||
+            publication_time == NULL || availability == NULL) {
+            printf("Incomplete server response\n");
+            free(resposta);
+            return;
+        }
+
+        char *status;
+
+        if (strcmp(availability, "AVL") == 0)
+            status = "Available";
+        else if (strcmp(availability, "NAV") == 0)
+            status = "Unavailable";
+        else
+            status = "Unknown";
+
+        printf("| %-6s | %-12s | %-20s | %-24s | %-12s |\n",
+            uid, size, label, publication_time, status);
+
+        uid = strtok(NULL, " \n");
+    }
+
+    printf("+--------+--------------+----------------------+--------------------------+--------------+\n\n");
+
+    free(resposta);
+}
+
+void get(Session* s, char* filename){
     char msg[128];
-    int code;
 
     char codigo[8];
     char estado[8];
 
     if (!valid_filename(filename)) return;
 
-    snprintf(msg, sizeof(msg), "VRS %s\n", filename);
-    code = tcp_comms(s, msg, &resposta);
+    char *resposta = fetch_versions(s, filename);
+    if (!resposta) return;
 
-    if (code < 0) return;
-    if (sscanf(resposta, "%7s %7s", codigo, estado) != 2){ 
-        free(resposta);
-        return;
-    }
-        if (strcmp(codigo, "RVR") != 0) {
-        printf("Error\n"); 
-        free(resposta);
-        return;
-    }
+    char ip[INET_ADDRSTRLEN];
+    char port[6];
 
-    if (strcmp(estado, "OK") == 0) {
+    int found = 0;
 
-        printf("\nFILE VERSIONS: %s\n", filename);
-        printf("+--------+--------------+----------------------+--------------------------+--------------+\n");
-        printf("| %-6s | %-12s | %-20s | %-24s | %-12s |\n",
-            "UID", "Size (bytes)", "Label", "Publication Time", "Availability");
-        printf("+--------+--------------+----------------------+--------------------------+--------------+\n");
+    char *uid = strtok(resposta + 7, " \n");
+    while (uid != NULL){
+        char *size = strtok(NULL, " \n");
+        char *label = strtok(NULL, " \n");
+        char *publication_time = strtok(NULL, " \n");
+        char *availability = strtok(NULL, " \n");
 
-        char *uid = strtok(resposta + 7, " \n");
-
-        while (uid != NULL) {
-
-            char *size = strtok(NULL, " \n");
-            char *label = strtok(NULL, " \n");
-            char *publication_time = strtok(NULL, " \n");
-            char *availability = strtok(NULL, " \n");
-
-            if (size == NULL || label == NULL ||
-                publication_time == NULL || availability == NULL) {
-                printf("Incomplete server response\n");
-                free(resposta);
-                return;
-            }
-
-            char *status;
-
-            if (strcmp(availability, "AVL") == 0)
-                status = "Available";
-            else if (strcmp(availability, "NAV") == 0)
-                status = "Unavailable";
-            else
-                status = "Unknown";
-
-            printf("| %-6s | %-12s | %-20s | %-24s | %-12s |\n",
-                uid, size, label, publication_time, status);
-
-            uid = strtok(NULL, " \n");
+        if (size == NULL ||label == NULL ||
+            publication_time == NULL || availability == NULL){
+            printf("Incomplete server response\n");
+            free(resposta);
+            return;
         }
 
-        printf("+--------+--------------+----------------------+--------------------------+--------------+\n\n");
+        if (!(s->logged_in && strcmp(uid, s->uid) == 0) && strcmp(availability, "AVL") == 0){
+            if (where(s, filename, uid, ip, port) == 1){
+                found = 1;
+                break;
+            }
+        }
+        uid = strtok(NULL, " \n");
+    }
+    free(resposta);
+    if (!found){
+        printf("No peer available\n");
+        return;
     }
 
-    else if(strcmp(estado, "NOK") == 0) printf("No peer available\n");
-    else if(strcmp(estado, "ERR") == 0) printf("Protocol error\n");
-    else printf("Unknown server response\n");
+    int fd_tcp = tcp_connect(ip, port);
+    if (fd_tcp == -1) return;
+    snprintf(msg, sizeof(msg), "GET %s\n", filename);
+    
+    if (write_all_tcp(fd_tcp, msg, strlen(msg)) == -1){
+        close(fd_tcp);
+        return;
+    }
 
-    free(resposta);
+    char header[32];
+    long file_size;
+
+    int lenght= 0;
+    int spaces=0;
+    while (lenght < 31 && spaces < 3 && read_all_tcp(fd_tcp, &header[lenght], 1) == 0){
+        if (header[lenght] == ' ') spaces++;
+        else if (header[lenght] == '\n') break;
+        lenght++;
+    }
+
+    sscanf(header, "%7s %7s %ld", codigo, estado, &file_size);
+
+    if (strcmp(estado, "NOK") == 0) {
+        printf("Resource not available\n"); 
+        close(fd_tcp);
+        return;
+    } 
+    
+    char* content = malloc(file_size);
+    if (content == NULL) {
+        perror("malloc");
+        close(fd_tcp);
+        return;
+    }
+    int fd = open(filename, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd == -1) {
+        perror("open");
+        close(fd_tcp);
+        return;
+    }
+
+    if (read_all_tcp(fd_tcp, content, file_size) == -1){
+        perror("read");
+        close(fd_tcp);
+        close(fd);
+        return;
+    }
+
+    if (write(fd, content, file_size) != file_size){
+        perror("write");
+        close(fd_tcp);
+        close(fd);
+        return;
+    }
+    printf("File %s downloaded successfully\n", filename);
+
+    free(content);
+    close(fd);
+    close(fd_tcp);
+
 }
 
 void print_welcome(Session *s) {
@@ -478,6 +564,38 @@ void print_welcome(Session *s) {
     printf("| %-31s | %-32s |\n", "exit", "Exit application");
     printf("+---------------------------------+----------------------------------+\n\n");
 
+}
+
+char* fetch_versions(Session* s, char* filename){
+    char *resposta = NULL;
+    char msg[128];
+    int code;
+
+    char codigo[8];
+    char estado[8];
+    
+    snprintf(msg, sizeof(msg), "VRS %s\n", filename);
+    code = tcp_comms(s, msg, &resposta);
+
+    if (code < 0) return NULL;
+    if (sscanf(resposta, "%7s %7s", codigo, estado) != 2){ 
+        free(resposta);
+        return NULL;
+    }
+    if (strcmp(codigo, "RVR") != 0) {
+    printf("Error\n"); 
+    free(resposta);
+    return NULL;
+    }
+
+    if (strcmp(estado, "OK") == 0) return resposta;
+
+    else if(strcmp(estado, "NOK") == 0)printf("No peer available\n");
+    else if(strcmp(estado, "ERR") == 0) printf("Protocol error\n");
+    else printf("Unknown server response\n");
+
+    free(resposta);
+    return NULL;
 }
 
 int where(Session* s, char* filename, char* uid, char* ip, char* port){
