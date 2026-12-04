@@ -16,6 +16,7 @@
 #include "tcp_server.h"
 #include "tcp_functions.h"
 
+// Client threads still running; mutex + cond let server_loop wait for them on exit
 static int active_clients = 0;
 static pthread_mutex_t clients_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t clients_cond = PTHREAD_COND_INITIALIZER; 
@@ -30,6 +31,7 @@ int tcp_server_init(Session* s){
     }
 
     int yes = 1;
+    // SO_REUSEADDR: allows reusing the port right after exit (no "Address already in use")
     if (setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes)) == -1){
         perror("setsockopt");
         close(fd);
@@ -40,6 +42,7 @@ int tcp_server_init(Session* s){
     memset(&addr, 0, sizeof(addr));
 
     addr.sin_family = AF_INET;
+    // Listen on all interfaces, on the -m peer port (the one sent to the DS in LIN)
     addr.sin_addr.s_addr = htonl(INADDR_ANY);
     addr.sin_port = htons(atoi(s->peerport));
 
@@ -49,6 +52,7 @@ int tcp_server_init(Session* s){
         return -1;
     }
 
+    // Up to 5 pending connections waiting for accept
     if (listen(fd, 5) == -1){
         perror("listen");
         close(fd);
@@ -76,6 +80,7 @@ int handle_get_request(int fd_client){
     char filename[128];
     char extra;
 
+    // Read the full request line up to '\n', even if it arrives in several TCP segments
     int total_received = read_line_tcp(fd_client, &buffer);
     if (total_received < 0) return -1;
     
@@ -86,18 +91,21 @@ int handle_get_request(int fd_client){
         return -1;
     }
 
+    // Not a GET -> generic ERR (unexpected protocol message)
     if (strcmp(codigo, "GET") != 0){
         write_all_tcp(fd_client, "ERR\n", 4);
         free(buffer);
         return -1;
     }
 
+    // Must be exactly "GET filename": missing or extra fields -> RGT ERR
     if (sscanf(buffer, "%7s %127s %c", codigo, filename, &extra) != 2){
         write_all_tcp(fd_client, "RGT ERR\n", 8);
         free(buffer);
         return -1;
     }
 
+    // valid_filename rejects '/', so only files in the current folder can be served (no ../ paths)
     if (!valid_filename(filename)){
         write_all_tcp(fd_client, "RGT ERR\n", 8);
         free(buffer);
@@ -111,6 +119,7 @@ int handle_get_request(int fd_client){
 int send_file(int fd_client, const char* filename){
     int fd_file = open(filename, O_RDONLY);
     
+    // File not available locally -> RGT NOK
     if (fd_file == -1){
         if (write_all_tcp(fd_client, "RGT NOK\n", 8) == -1)
             return -1;
@@ -118,6 +127,7 @@ int send_file(int fd_client, const char* filename){
     }
 
     struct stat file_info;
+    // Only regular files up to 10 MB (protocol limit), otherwise NOK
     if (fstat(fd_file, &file_info) != 0 || !S_ISREG(file_info.st_mode) ||
             file_info.st_size > 10000000 || file_info.st_size < 0){
                 close(fd_file);
@@ -127,6 +137,7 @@ int send_file(int fd_client, const char* filename){
     off_t file_size = file_info.st_size;
 
     char msg[128];
+    // Header "RGT OK Fsize " - Fdata follows right after the space
     snprintf(msg, sizeof(msg), "RGT OK %ld ", file_size);
 
     if (write_all_tcp(fd_client, msg, strlen(msg)) == -1){
@@ -134,7 +145,7 @@ int send_file(int fd_client, const char* filename){
         return -1;
     }
 
-    // Preparar para enviar o ficheiro
+    // Send Fdata in 4 KB chunks (binary, up to 10 MB)
     char buffer[4096];
     off_t total_sent = 0;
     ssize_t n;
@@ -149,15 +160,18 @@ int send_file(int fd_client, const char* filename){
             return -1;
         }
         
+        // write() may send fewer bytes than asked; write_all_tcp loops until all are sent
         if (write_all_tcp(fd_client, buffer, n) == -1){
             close(fd_file);
             return -1;
         }
         total_sent += n;
+        // Last chunk: read only what's left, never past Fsize
         if (file_size - total_sent < (off_t)sizeof(buffer)){
             to_read = (size_t)(file_size - total_sent);
         }
     }
+    // Final '\n' closes the RGT message (after the binary Fdata)
     if (write_all_tcp(fd_client, "\n", 1) == -1){
         close(fd_file);
         return -1;
@@ -173,6 +187,7 @@ void* handle_client(void* arg){
     int fd_client = *(int*)arg;
     free(arg);
 
+    // Timeouts so a slow or silent peer can't block this thread (or exit) forever
     struct timeval timeout;
     timeout.tv_sec = 10; // 10 seconds timeout
     timeout.tv_usec = 0;
@@ -186,6 +201,7 @@ void* handle_client(void* arg){
         handle_get_request(fd_client);
     }
 
+    // Always runs: close socket and wake server_loop when the last client finishes
     close(fd_client);
     pthread_mutex_lock(&clients_mutex);
     active_clients--;
@@ -217,6 +233,7 @@ void* server_loop(void* arg){
         FD_SET(fd_server, &readfds);
         FD_SET(fd_stop, &readfds);
 
+        // Block until a peer connects or main asks to stop (no busy waiting)
         ready = select(max_fd + 1, &readfds,
                        NULL, NULL, NULL);
 
@@ -238,6 +255,7 @@ void* server_loop(void* arg){
 
             if (fd_client != -1){
 
+                // fd goes on the heap: a stack variable could be overwritten by the next accept before the thread reads it
                 int* client_arg = malloc(sizeof(int));
 
                 if (client_arg == NULL){
@@ -249,6 +267,7 @@ void* server_loop(void* arg){
 
                     pthread_t thread;
 
+                    // Count the client BEFORE creating the thread, so the shutdown wait can never miss it
                     pthread_mutex_lock(&clients_mutex);
                     active_clients++;
                     pthread_mutex_unlock(&clients_mutex);
@@ -263,6 +282,7 @@ void* server_loop(void* arg){
                         close(fd_client);
                     }
                     else{
+                        // Detached: thread cleans itself up when done; active_clients tracks it instead of join
                         pthread_detach(thread);
                     }
                 }
@@ -270,6 +290,7 @@ void* server_loop(void* arg){
         }
     }
 
+    // Shutdown: wait until every client thread finishes before returning (main closes fd_server after)
     pthread_mutex_lock(&clients_mutex);
     while (active_clients > 0){
         pthread_cond_wait(&clients_cond, &clients_mutex);
