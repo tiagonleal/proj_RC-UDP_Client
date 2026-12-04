@@ -14,7 +14,7 @@ Foram utilizadas as seguintes ferramentas de IA no apoio ao desenvolvimento do p
      - ChatGPT da OpenAI para auxilio teórico, resolução de bugs e debugging (Pedro Sousa)
      - Claude da anthropic para auxilio teórico, resolução de bugs e debugging (Tiago Leal) 
       
-Declaro que compreendo completamente o funcionamento de todas as componentes do projeto, mesmo as que foram desenvolvidas com o apoio das ferramentas de IA listadas acima.
+Declaramos que compreendemos completamente o funcionamento de todas as componentes do projeto, mesmo as que foram desenvolvidas com o apoio das ferramentas de IA listadas acima.
 
     "Nós, abaixo assinados, Pedro Sousa, n.º 114743, Tiago Leal, n.º 113799, declaramos, sob compromisso de honra, que o projeto de Redes de Computadores, resultou da participação ativa de todos os elementos do grupo.
     Os contributos individuais foram:
