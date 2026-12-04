@@ -423,7 +423,6 @@ void versions(Session* s, char* filename){
 
 void get(Session* s, char* filename){
     char msg[128];
-
     char codigo[8];
     char estado[8];
 
@@ -438,6 +437,8 @@ void get(Session* s, char* filename){
     int found = 0;
 
     char *uid = strtok(resposta + 7, " \n");
+
+    // Percorrer as versões do ficheiro e procurar uma versão disponível de outro utilizador
     while (uid != NULL){
         char *size = strtok(NULL, " \n");
         char *label = strtok(NULL, " \n");
@@ -459,12 +460,15 @@ void get(Session* s, char* filename){
         }
         uid = strtok(NULL, " \n");
     }
+
+    // Se não encontrou, retorna
     free(resposta);
     if (!found){
         printf("No peer available\n");
         return;
     }
 
+    // se encontrou, liga-se ao peer e pede o ficheiro
     int fd_tcp = tcp_connect(ip, port);
     if (fd_tcp == -1) return;
     snprintf(msg, sizeof(msg), "GET %s\n", filename);
@@ -474,37 +478,102 @@ void get(Session* s, char* filename){
         return;
     }
 
+    // Ler a resposta do peer (header)
     char header[32];
-    long file_size;
 
     int lenght= 0;
     int spaces=0;
+    int complete =0;
     while (lenght < 31 && spaces < 3 && read_all_tcp(fd_tcp, &header[lenght], 1) == 0){
-        if (header[lenght] == ' ') spaces++;
-        else if (header[lenght] == '\n') break;
+        if (header[lenght] == ' '){
+            spaces++;
+            if (spaces == 3) complete = 1;
+        }
+        else if (header[lenght] == '\n') {
+            complete = 1;
+            break;
+        }
         lenght++;
     }
 
-    sscanf(header, "%7s %7s %ld", codigo, estado, &file_size);
+    header[lenght] = '\0';
+    char temp_file_size[10];
 
-    if (strcmp(estado, "NOK") == 0) {
+    //Se não completou ou recebeu algo inválido, fecha a conexão e retorna
+    if (!complete){
+        printf("Incomplete response\n");
+        close(fd_tcp);
+        return;
+    }
+
+    //Inválida 
+    if (sscanf(header, "%7s %7s", codigo, estado) != 2){
+        printf("Invalid response\n");
+        close(fd_tcp);
+        return;
+    }
+
+    //Se o código não for RGT, fecha a conexão e retorna
+    else if (strcmp(codigo, "RGT") != 0){
+        printf("Invalid response\n");
+        close(fd_tcp);
+        return;
+    }
+
+    //Se o estado for ERR, fecha a conexão e retorna
+    else if (strcmp(estado, "ERR") == 0){
+        printf("Protocol error\n"); 
+        close(fd_tcp);
+        return;
+    }
+
+    //Se o estado for NOK, fecha a conexão e retorna
+    else if (strcmp(estado, "NOK") == 0) {
         printf("Resource not available\n"); 
         close(fd_tcp);
         return;
     } 
     
-    char* content = malloc(file_size);
-    if (content == NULL) {
-        perror("malloc");
+    // Se o estado for OK, lê o tamanho do ficheiro e continua
+
+    else if (strcmp(estado, "OK") == 0){
+        if (sscanf(header, "%7s %7s %9s", codigo, estado, temp_file_size) != 3){
+            printf("Invalid response\n");
+            close(fd_tcp);
+            return;
+        }
+    }
+
+    //Se receber outra coisa, fecha a conexão e retorna
+    else{
+        printf("Invalid response\n");
         close(fd_tcp);
         return;
     }
+
+    //Alocar e preparar para receber o ficheiro
+
+    if (strlen(temp_file_size) > 8 || strspn(temp_file_size, "0123456789") != strlen(temp_file_size)){
+        printf("Invalid file size\n");
+        close(fd_tcp);
+        return;
+    }
+    
+    long file_size = strtol(temp_file_size, NULL, 10);
+
+    if (file_size > 10000000){
+        printf("Invalid file size\n");
+        close(fd_tcp);
+        return;
+    }
+
     int fd = open(filename, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd == -1) {
         perror("open");
         close(fd_tcp);
         return;
     }
+
 
     if (read_all_tcp(fd_tcp, content, file_size) == -1){
         perror("read");
