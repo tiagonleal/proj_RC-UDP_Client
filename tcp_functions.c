@@ -7,6 +7,7 @@
 #include <sys/socket.h>
 #include <netdb.h>
 #include <sys/time.h>
+#include <errno.h>
 
 #include "tcp_functions.h"
 
@@ -156,7 +157,8 @@ int tcp_connect(const char* ip, const char* port){
     freeaddrinfo(res);
 
     if (errcode == -1){
-        perror("connect");
+        if (errno == EINPROGRESS) printf("Connect: timeout (peer unreachable)\n");
+        else perror("connect");
         close(fd_tcp);
         return -1;
     }
