@@ -8,6 +8,9 @@
 #include <arpa/inet.h>
 #include <sys/stat.h>
 #include <fcntl.h>
+#include <sys/select.h>
+#include <pthread.h>
+#include <errno.h>
 
 #include "user_functions.h"
 #include "tcp_server.h"
@@ -147,4 +150,86 @@ int send_file(int fd_client, const char* filename){
     close(fd_file);
 
     return 1;
+}
+
+void* handle_client(void* arg){
+
+    int fd_client = *(int*)arg;
+    free(arg);
+
+    handle_get_request(fd_client);
+
+    close(fd_client);
+
+    return NULL;
+}
+
+void* server_loop(void* arg){
+
+    ServerArgs* args = (ServerArgs*)arg;
+
+    int fd_server = args->fd_server;
+    int fd_stop = args->fd_stop;
+
+    fd_set readfds;
+
+    int max_fd = fd_server;
+    if (fd_stop > max_fd) max_fd = fd_stop;
+
+    int ready;
+
+    while(1){
+
+        FD_ZERO(&readfds);
+        FD_SET(fd_server, &readfds);
+        FD_SET(fd_stop, &readfds);
+
+        ready = select(max_fd + 1, &readfds,
+                       NULL, NULL, NULL);
+
+        if (ready == -1){
+            if (errno == EINTR) continue;
+            perror("select");
+            break;
+        }
+
+        // Check for shutdown signal
+        if (FD_ISSET(fd_stop, &readfds)){
+            break;
+        }
+
+        // Check for incoming TCP connections
+        if (FD_ISSET(fd_server, &readfds)){
+
+            int fd_client = tcp_server_accept(fd_server);
+
+            if (fd_client != -1){
+
+                int* client_arg = malloc(sizeof(int));
+
+                if (client_arg == NULL){
+                    printf("Memory allocation error\n");
+                    close(fd_client);
+                }
+                else{
+                    *client_arg = fd_client;
+
+                    pthread_t thread;
+
+                    int err = pthread_create(&thread, NULL, handle_client, client_arg);
+
+                    if (err != 0){
+                        printf("Error creating thread: %s\n", strerror(err));
+                        free(client_arg);
+                        close(fd_client);
+                    }
+                    else{
+                        pthread_detach(thread);
+                    }
+                }
+            }
+        }
+    }
+
+    return NULL;
 }

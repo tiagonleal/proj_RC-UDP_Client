@@ -10,9 +10,13 @@
 #include <ctype.h>
 #include <sys/stat.h>
 #include <signal.h>
+#include <sys/select.h>
+#include <errno.h>
+#include <pthread.h>
 
 #include "user_functions.h"
 #include "tcp_functions.h"
+#include "tcp_server.h"
 
 struct addrinfo hints;
 
@@ -82,12 +86,13 @@ int tcp_comms(Session* s, char* message, char** answer){
     return total_received;
 }
 
-void commands (Session *s) {
+void commands (Session *s){
     char input[256];
     char command[32];
 
     while(1){
         printf("> ");
+        fflush(stdout);
 
         if(fgets(input, sizeof(input), stdin) == NULL) break;
 
@@ -138,6 +143,7 @@ void commands (Session *s) {
                 break;
             }
         }
+
         else if(strcmp(command, "versions") == 0){
             char filename[128];
             if(sscanf(input, "versions %127s", filename) != 1) {
@@ -147,9 +153,10 @@ void commands (Session *s) {
             versions(s, filename);
             continue;
         }
+
         else if(strcmp(command, "get") == 0){
             char filename[128];
-            if(sscanf(input, "get %127s", filename) != 1) {
+            if(sscanf(input, "get %127s", filename) != 1){
                 printf("Invalid get command\n");
                 continue;
             }
@@ -209,9 +216,49 @@ int main(int argc, char *argv[]){
     errcode = getaddrinfo(sessao.ip, sessao.port, &hints, &sessao.res);
     if (errcode != 0) exit(1); /*error*/
 
+    int fd_server = tcp_server_init(&sessao);
+    if (fd_server == -1){
+        printf("Error initializing TCP server\n");
+        freeaddrinfo(sessao.res);
+        exit(1);
+    }
+
+    int stop_pipe[2];
+    if (pipe(stop_pipe) == -1){
+        perror("pipe");
+        close(fd_server);
+        freeaddrinfo(sessao.res);
+        exit(1);
+    }
+
+    ServerArgs args;
+    args.fd_server = fd_server;
+    args.fd_stop = stop_pipe[0];
+
+    pthread_t server_thread;
+
+    int err = pthread_create(&server_thread, NULL, server_loop, &args);
+
+    if (err != 0){
+        printf("Error creating server thread: %s\n", strerror(err));
+        close(stop_pipe[0]);
+        close(stop_pipe[1]);
+        close(fd_server);
+        freeaddrinfo(sessao.res);
+        exit(1);
+    }
+
     print_welcome(&sessao);
 
     commands(&sessao);
 
+    close(stop_pipe[1]);
+    pthread_join(server_thread, NULL);
+    close(stop_pipe[0]);
+    
+    close(fd_server);
+
     freeaddrinfo(sessao.res);
+
+    return 0;
 }

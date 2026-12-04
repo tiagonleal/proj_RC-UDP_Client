@@ -561,6 +561,7 @@ void print_welcome(Session *s) {
     printf("| %-31s | %-32s |\n", "remove <filename>", "Remove a file");
     printf("| %-31s | %-32s |\n", "list", "List all files");
     printf("| %-31s | %-32s |\n", "versions <filename>", "View file versions");
+    printf("| %-31s | %-32s |\n", "get <filename>", "Download a file");
     printf("| %-31s | %-32s |\n", "exit", "Exit application");
     printf("+---------------------------------+----------------------------------+\n\n");
 
