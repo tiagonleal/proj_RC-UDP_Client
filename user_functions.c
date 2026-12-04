@@ -16,7 +16,7 @@
 #include "user_functions.h"
 #include "tcp_functions.h"
 
-enum {NOT_LOGGEDIN, NOT_REGISTERED, WRONG_PASSWORD};
+enum {NOT_LOGGEDIN, NOT_REGISTERED, WRONG_PASSWORD}; // Error codes for session invalidation
 
 int valid_chars(const char *str, int len){
     for (int i = 0; i < len; i++){
@@ -64,6 +64,7 @@ int valid_filename(const char* filename){
 }
 
 void invalidate_session(Session* s, int reason){
+    // DS replied NLG/UNR/WRP: local session is no longer valid, so reset logged_in (allows exit)
     s->logged_in = 0;
     switch(reason){
         case NOT_LOGGEDIN:
@@ -78,7 +79,6 @@ void invalidate_session(Session* s, int reason){
     }
     return;
 }
-
 
 void login(Session* s, char* input){
 
@@ -261,6 +261,8 @@ void publish(Session* s, char* input){
         return;
     }
     struct stat file_info;
+    
+    // Check if the file exists and is a regular file, and its size is within limits
     if (stat(filename, &file_info) != 0 || !S_ISREG(file_info.st_mode) ||
             file_info.st_size > 10000000 || file_info.st_size < 0) {
         printf("File not available\n");
@@ -407,6 +409,7 @@ void versions(Session* s, char* filename){
         "UID", "Size (bytes)", "Label", "Publication Time", "Availability");
     printf("+--------+--------------+----------------------+--------------------------+--------------+\n");
 
+    // Skip "RVR OK " (7 chars)
     char *uid = strtok(resposta + 7, " \n");
 
     while (uid != NULL) {
@@ -458,9 +461,10 @@ void get(Session* s, char* filename){
 
     int found = 0;
 
+    // Skip "RVR OK " (7 chars)
     char *uid = strtok(resposta + 7, " \n");
 
-    // Percorrer as versões do ficheiro e procurar uma versão disponível de outro utilizador
+    // Iterate through the versions to find an available peer that is not the current user
     while (uid != NULL){
         char *size = strtok(NULL, " \n");
         char *label = strtok(NULL, " \n");
@@ -474,7 +478,9 @@ void get(Session* s, char* filename){
             return;
         }
 
+        // Ignore our own UID and peers that are not online (AVL)
         if (!(s->logged_in && strcmp(uid, s->uid) == 0) && strcmp(availability, "AVL") == 0){
+            // WHR rechecks that the peer is still available and returns its IP and port
             if (where(s, filename, uid, ip, port) == 1){
                 found = 1;
                 break;
@@ -483,14 +489,14 @@ void get(Session* s, char* filename){
         uid = strtok(NULL, " \n");
     }
 
-    // Se não encontrou, retorna
+    // If not found, print message and return
     free(resposta);
     if (!found){
         printf("No peer available\n");
         return;
     }
 
-    // se encontrou, liga-se ao peer e pede o ficheiro
+    // If found, connect to the peer and download the file
     int fd_tcp = tcp_connect(ip, port);
     if (fd_tcp == -1) return;
     snprintf(msg, sizeof(msg), "GET %s\n", filename);
@@ -500,7 +506,7 @@ void get(Session* s, char* filename){
         return;
     }
 
-    // Ler a resposta do peer (header)
+    // Read header byte by byte up to the third space
     char header[32];
 
     int lenght= 0;
@@ -573,7 +579,7 @@ void get(Session* s, char* filename){
         return;
     }
 
-    //Alocar e preparar para receber o ficheiro
+    //Fsize: at most 8 digits and 10 MB (protocol limit)
 
     if (strlen(temp_file_size) > 8 || strspn(temp_file_size, "0123456789") != strlen(temp_file_size)){
         printf("Invalid file size\n");
@@ -590,6 +596,9 @@ void get(Session* s, char* filename){
     }
 
     char temp[64];
+
+    // Create a temporary file name by appending ".part" to the original filename
+    // so a failed transfer never leaves a corrupt file
     snprintf(temp, sizeof(temp), "%s.part", filename);
 
 
@@ -633,6 +642,8 @@ void get(Session* s, char* filename){
         }
     
     char c;
+    // Check for the newline character at the end of the response
+    // RGT reply must end with '\n' after Fdata
     if (read_all_tcp(fd_tcp, &c, 1) == -1 || c != '\n'){
         printf("Invalid response\n");
         close(fd_tcp);
@@ -697,6 +708,8 @@ void print_welcome(Session *s) {
 }
 
 char* fetch_versions(Session* s, char* filename){
+
+    // VRS over TCP: reply size is unknown, so tcp_comms returns a malloc'd buffer (caller frees it)
     char *resposta = NULL;
     char msg[128];
     int code;
@@ -774,6 +787,7 @@ int where(Session* s, char* filename, char* uid, char* ip, char* port){
         }
         struct in_addr addr;
 
+        // Validate the IP address and port number
         if (inet_pton(AF_INET, peer_ip, &addr) != 1 ||
             !valid_port(peer_port)){
             printf("Invalid IP or port\n");
