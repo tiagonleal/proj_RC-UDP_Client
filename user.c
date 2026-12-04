@@ -177,7 +177,7 @@ int main(int argc, char *argv[]){
     Session sessao;
     memset(&sessao, 0, sizeof(sessao));
 
-    signal(SIGPIPE, SIG_IGN); // LEAL, NSEI SE TA BEM OU NAO, TEMOS DE REVER ISTO
+    signal(SIGPIPE, SIG_IGN);
 
     sessao.ip = "tejo.tecnico.ulisboa.pt"; 
     sessao.port = "59000"; //Default values, can be changed by user input

@@ -21,7 +21,7 @@ int write_all_tcp(int fd, const char* buffer, size_t size){
                  size - total_sent);
 
         if (n <= 0){
-            perror("Error writing\n");
+            perror("Error writing");
             return -1;
         }
 
@@ -58,7 +58,7 @@ int read_line_tcp(int fd, char** answer){
         n = read(fd, buffer + total_received, capacity - 1 - total_received);
 
         if (n < 0) {
-            perror("Error reading\n");
+            perror("Error reading");
             free(buffer);
             return -1;
 

@@ -253,7 +253,6 @@ void publish(Session* s, char* input){
     }
 
     if (!valid_filename(filename)){
-        printf("Invalid server response\n");
         return;
     }
 

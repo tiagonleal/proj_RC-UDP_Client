@@ -28,7 +28,7 @@ int tcp_server_init(Session* s){
         perror("socket");
         return -1;
     }
-    
+
     int yes = 1;
     if (setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes)) == -1){
         perror("setsockopt");

@@ -1,7 +1,18 @@
+Projeto NetBoX - Redes de Computadores 2026/27
+Grupo 88 (RCL09): Pedro Sousa (114743), Tiago Leal (113799)
+
+Compilar:
+  make
+
+Correr:
+  ./user -m peerport [-n DSIP] [-p DSport]
+
+O DS se não definido, é o tejo, porta 59000
+
 Todas as decisões e conteúdo técnico deste projeto são da nossa autoria.
 Foram utilizadas as seguintes ferramentas de IA no apoio ao desenvolvimento do projeto:
      - ChatGPT da OpenAI para auxilio teórico, resolução de bugs e debugging (Pedro Sousa)
-     - Claude da anthropic para para auxilio teórico, resolução de bugs e debugging (Tiago Leal) 
+     - Claude da anthropic para auxilio teórico, resolução de bugs e debugging (Tiago Leal) 
       
 Declaro que compreendo completamente o funcionamento de todas as componentes do projeto, mesmo as que foram desenvolvidas com o apoio das ferramentas de IA listadas acima.
 
