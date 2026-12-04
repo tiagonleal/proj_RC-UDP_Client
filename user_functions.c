@@ -10,6 +10,8 @@
 #include <ctype.h>
 #include <sys/stat.h>
 #include <fcntl.h>
+#include <limits.h>
+
 
 #include "user_functions.h"
 #include "tcp_functions.h"
@@ -179,9 +181,14 @@ void logout(Session* s){
         char estado[8];
         snprintf(msg, sizeof(msg), "LOU %s %s\n", s->uid, s->password);
         code = udp_comms(s, msg, resposta, sizeof(resposta));
-        if (code < 0) return;
-
-        if (sscanf(resposta, "%7s %7s", codigo, estado) != 2) return;
+        if (code < 0) {
+            printf("Invalid server response\n");
+            return;
+        }
+        if (sscanf(resposta, "%7s %7s", codigo, estado) != 2){
+            printf("Invalid server response\n");
+            return;
+        }
         if (strcmp(codigo, "RLO") != 0) {
             printf("Error\n");
             return;
@@ -214,7 +221,10 @@ void unregister(Session* s){
 
     if (code < 0) return;
 
-    if (sscanf(resposta, "%7s %7s", codigo, estado) != 2) return;
+    if (sscanf(resposta, "%7s %7s", codigo, estado) != 2){
+        printf("Invalid server response\n");
+        return;
+    }
     if (strcmp(codigo, "RUR") != 0) {
         printf("Error\n"); 
         return;
@@ -242,7 +252,10 @@ void publish(Session* s, char* input){
         return;
     }
 
-    if (!valid_filename(filename)) return;
+    if (!valid_filename(filename)){
+        printf("Invalid server response\n");
+        return;
+    }
 
     if (!valid_chars(label, strlen(label)) || strlen(label) > 20){
         printf("Invalid Label\n");
@@ -264,8 +277,12 @@ void publish(Session* s, char* input){
     code = udp_comms(s, msg, answer, sizeof(answer));
     if (code < 0) return;
 
-    if (sscanf(answer, "%7s %7s", answer_code, answer_state) != 2) return;
-    if (strcmp(answer_code, "RPB") != 0) {
+    if (sscanf(answer, "%7s %7s", answer_code, answer_state) != 2){
+        printf("Invalid server response\n");
+        return;
+    }
+
+        if (strcmp(answer_code, "RPB") != 0) {
         printf("Error\n");
         return;
     }
@@ -296,7 +313,10 @@ void remove_resource(Session* s, char* filename){
     code = udp_comms(s, msg, resposta, sizeof(resposta));
 
     if (code < 0) return;
-    if (sscanf(resposta, "%7s %7s", codigo, estado) != 2) return;
+    if (sscanf(resposta, "%7s %7s", codigo, estado) != 2){
+        printf("Invalid server response\n");
+        return;
+    }
 
     if (strcmp(codigo, "RRM") != 0) {
         printf("Error\n"); 
@@ -327,7 +347,10 @@ void list(Session* s){
     code = udp_comms(s, msg, resposta, sizeof(resposta));
 
     if (code < 0) return;
-    if (sscanf(resposta, "%7s %7s", codigo, estado) != 2) return;
+    if (sscanf(resposta, "%7s %7s", codigo, estado) != 2){
+        printf("Invalid server response\n");
+        return;
+    }
 
     if (strcmp(codigo, "RLS") != 0) {
         printf("Error\n"); 
@@ -567,7 +590,12 @@ void get(Session* s, char* filename){
         return;
     }
 
-    int fd = open(filename, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    char temp[64];
+    snprintf(temp, sizeof(temp), "%s.part", filename);
+
+
+
+    int fd = open(temp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd == -1) {
         perror("open");
         close(fd_tcp);
@@ -575,25 +603,58 @@ void get(Session* s, char* filename){
     }
 
 
-    if (read_all_tcp(fd_tcp, content, file_size) == -1){
-        perror("read");
+    char buffer[1024];
+    long left = file_size;
+
+    while (left > 0){
+        size_t reading;
+        if (left < (long)sizeof(buffer)){
+            reading = left;
+        }
+        else{
+            reading = sizeof(buffer);
+        }
+
+        if (read_all_tcp(fd_tcp, buffer, reading) < 0){
+            close(fd_tcp);
+            close(fd);
+            unlink(temp);
+            return;
+        }
+        if (write(fd, buffer, reading) != (ssize_t)reading){
+            perror("write");
+            close(fd_tcp);
+            close(fd);
+            unlink(temp);
+            return;
+        }
+
+        left-=reading;
+
+        }
+    
+    char c;
+    if (read_all_tcp(fd_tcp, &c, 1) == -1 || c != '\n'){
+        printf("Invalid response\n");
         close(fd_tcp);
         close(fd);
+        unlink(temp);
         return;
     }
 
-    if (write(fd, content, file_size) != file_size){
-        perror("write");
-        close(fd_tcp);
-        close(fd);
-        return;
-    }
-    printf("File %s downloaded successfully\n", filename);
-
-    free(content);
     close(fd);
     close(fd_tcp);
 
+    if (rename(temp, filename) == -1){
+        perror("rename");
+        unlink(temp);
+        return;
+    }
+
+    char path[PATH_MAX];
+    if (getcwd(path, sizeof(path)) == NULL)
+        strcpy(path, ".");
+    printf("File %s downloaded successfully to %s/%s (%ld bytes).\n", filename, path, filename, file_size);
 }
 
 void print_welcome(Session *s) {
@@ -647,8 +708,12 @@ char* fetch_versions(Session* s, char* filename){
     snprintf(msg, sizeof(msg), "VRS %s\n", filename);
     code = tcp_comms(s, msg, &resposta);
 
-    if (code < 0) return NULL;
-    if (sscanf(resposta, "%7s %7s", codigo, estado) != 2){ 
+    if (code < 0){
+        printf("Invalid server response\n");
+        return NULL;
+    }
+        if (sscanf(resposta, "%7s %7s", codigo, estado) != 2){ 
+        printf("Invalid server response\n");
         free(resposta);
         return NULL;
     }
@@ -686,13 +751,17 @@ int where(Session* s, char* filename, char* uid, char* ip, char* port){
     snprintf(msg, sizeof(msg), "WHR %s %s\n", filename, uid);
     code = udp_comms(s, msg, resposta, sizeof(resposta));
 
-    if (code < 0) return -1;
+    if (code < 0){
+        printf("Invalid server response\n");
+        return -1;
+    } 
 
     char peer_ip[128];
     char peer_port[128];
     char extra;
     
     if (sscanf(resposta, "%7s %7s", codigo, estado) != 2){ 
+        printf("Invalid server response\n");
         return -1;
     }
     if (strcmp(codigo, "RWH") != 0) {
