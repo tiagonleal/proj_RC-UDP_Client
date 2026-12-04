@@ -16,6 +16,10 @@
 #include "tcp_server.h"
 #include "tcp_functions.h"
 
+static int active_clients = 0;
+static pthread_mutex_t clients_mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t clients_cond = PTHREAD_COND_INITIALIZER; 
+
 int tcp_server_init(Session* s){
 
     int fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -158,8 +162,14 @@ void* handle_client(void* arg){
     free(arg);
 
     handle_get_request(fd_client);
-
     close(fd_client);
+
+    pthread_mutex_lock(&clients_mutex);
+    active_clients--;
+    if (active_clients == 0){
+        pthread_cond_signal(&clients_cond);
+    }
+    pthread_mutex_unlock(&clients_mutex);
 
     return NULL;
 }
@@ -216,10 +226,16 @@ void* server_loop(void* arg){
 
                     pthread_t thread;
 
+                    pthread_mutex_lock(&clients_mutex);
+                    active_clients++;
+                    pthread_mutex_unlock(&clients_mutex);
                     int err = pthread_create(&thread, NULL, handle_client, client_arg);
 
                     if (err != 0){
                         printf("Error creating thread: %s\n", strerror(err));
+                        pthread_mutex_lock(&clients_mutex);
+                        active_clients--;
+                        pthread_mutex_unlock(&clients_mutex);
                         free(client_arg);
                         close(fd_client);
                     }
@@ -230,6 +246,12 @@ void* server_loop(void* arg){
             }
         }
     }
+
+    pthread_mutex_lock(&clients_mutex);
+    while (active_clients > 0){
+        pthread_cond_wait(&clients_cond, &clients_mutex);
+    }
+    pthread_mutex_unlock(&clients_mutex);
 
     return NULL;
 }
