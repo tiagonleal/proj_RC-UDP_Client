@@ -161,9 +161,20 @@ void* handle_client(void* arg){
     int fd_client = *(int*)arg;
     free(arg);
 
-    handle_get_request(fd_client);
-    close(fd_client);
+    struct timeval timeout;
+    timeout.tv_sec = 10; // 10 seconds timeout
+    timeout.tv_usec = 0;
 
+    if (setsockopt(fd_client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) == -1 || 
+            setsockopt(fd_client, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) == -1){
+        perror("setsockopt");
+    }
+
+    else{
+        handle_get_request(fd_client);
+    }
+
+    close(fd_client);
     pthread_mutex_lock(&clients_mutex);
     active_clients--;
     if (active_clients == 0){
