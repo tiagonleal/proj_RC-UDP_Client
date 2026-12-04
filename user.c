@@ -94,7 +94,10 @@ void commands (Session *s){
         printf("> ");
         fflush(stdout);
 
-        if(fgets(input, sizeof(input), stdin) == NULL) break;
+        if(fgets(input, sizeof(input), stdin) == NULL){
+            if (s->logged_in) logout(s);
+            break;
+        }
 
         if(sscanf(input, "%31s", command) != 1) continue;
 
@@ -214,7 +217,10 @@ int main(int argc, char *argv[]){
     hints.ai_socktype = SOCK_DGRAM; //UDP socket
 
     errcode = getaddrinfo(sessao.ip, sessao.port, &hints, &sessao.res);
-    if (errcode != 0) exit(1); /*error*/
+    if (errcode != 0){
+        printf("Invalid DS address\n");
+        exit(1); /*error*/
+    }
 
     int fd_server = tcp_server_init(&sessao);
     if (fd_server == -1){

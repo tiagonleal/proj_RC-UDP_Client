@@ -28,6 +28,13 @@ int tcp_server_init(Session* s){
         perror("socket");
         return -1;
     }
+    
+    int yes = 1;
+    if (setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes)) == -1){
+        perror("setsockopt");
+        close(fd);
+        return -1;
+    }
 
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
@@ -74,25 +81,30 @@ int handle_get_request(int fd_client){
     
 
     if (sscanf(buffer, "%7s", codigo) != 1){
-        write(fd_client, "ERR\n", 4);
+        write_all_tcp(fd_client, "ERR\n", 4);
+        free(buffer);
         return -1;
     }
 
     if (strcmp(codigo, "GET") != 0){
-        write(fd_client, "ERR\n", 4);
+        write_all_tcp(fd_client, "ERR\n", 4);
+        free(buffer);
         return -1;
     }
 
     if (sscanf(buffer, "%7s %127s %c", codigo, filename, &extra) != 2){
-        write(fd_client, "RGT ERR\n", 8);
+        write_all_tcp(fd_client, "RGT ERR\n", 8);
+        free(buffer);
         return -1;
     }
 
     if (!valid_filename(filename)){
-        write(fd_client, "RGT ERR\n", 8);
+        write_all_tcp(fd_client, "RGT ERR\n", 8);
+        free(buffer);
         return -1;
     }
 
+    free(buffer);
     return send_file(fd_client, filename);
 }
 
