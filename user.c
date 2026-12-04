@@ -27,12 +27,14 @@ int udp_comms(Session *s, char* message, char* answer, size_t m_size){
     socklen_t addrlen;
     struct sockaddr_in addr;
     
+    //Create a UDP socket for the current request
     int fd_udp = socket(AF_INET, SOCK_DGRAM, 0); //UDP socket
     if(fd_udp == -1){
         perror("socket");
         return -1;
     }
 
+    //Set a 5-second receive timeout
     struct timeval tv;
     tv.tv_sec = 5;
     tv.tv_usec = 0;
@@ -43,9 +45,10 @@ int udp_comms(Session *s, char* message, char* answer, size_t m_size){
         return -1;
     }
 
+    //Retry communication up to three times
     for(int attempt = 0; attempt < 3; attempt++){ //Three attempts, each with a 5 second timeout.
         n = sendto(fd_udp, message, lenght, 0, s->res->ai_addr, s->res->ai_addrlen);
-        if(n == -1) {
+        if(n == -1){
             perror("Error sending message");
             continue;
         }
@@ -58,6 +61,7 @@ int udp_comms(Session *s, char* message, char* answer, size_t m_size){
             continue;
         }
 
+        //Null-terminate the received message
         answer[n] = '\0';
 
         close(fd_udp);
@@ -72,6 +76,7 @@ int udp_comms(Session *s, char* message, char* answer, size_t m_size){
 
 int tcp_comms(Session* s, char* message, char** answer){
 
+    //Establish a TCP connection to the Directory Server
     int fd_tcp = tcp_connect(s->ip, s->port);
 
     if (fd_tcp == -1) return -1;
@@ -90,10 +95,12 @@ void commands (Session *s){
     char input[256];
     char command[32];
 
+    //Read and process user commands
     while(1){
         printf("> ");
         fflush(stdout);
 
+        //Attempt to log out before exiting on EOF or input error
         if(fgets(input, sizeof(input), stdin) == NULL){
             if (s->logged_in) logout(s);
             break;
@@ -174,44 +181,49 @@ int main(int argc, char *argv[]){
 
     int errcode;
 
+    //Initialize the session structure
     Session sessao;
     memset(&sessao, 0, sizeof(sessao));
 
+    //Prevent broken TCP connections from terminating the process
     signal(SIGPIPE, SIG_IGN);
 
+    //Default Directory Server address and port
     sessao.ip = "tejo.tecnico.ulisboa.pt"; 
-    sessao.port = "59000"; //Default values, can be changed by user input
+    sessao.port = "59000";
 
-    for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "-m") == 0 && i + 1 < argc) {
+    for (int i = 1; i < argc; i++){
+        if (strcmp(argv[i], "-m") == 0 && i + 1 < argc){
             if (valid_port(argv[i + 1])) strcpy(sessao.peerport, argv[i + 1]);
-            else {
+            else{
                 printf("Invalid Peerport\n");
                 exit(1);
             }
             i++;
-        } else if (strcmp(argv[i], "-p") == 0 && i + 1 < argc) {
+        } else if (strcmp(argv[i], "-p") == 0 && i + 1 < argc){
             if (valid_port(argv[i + 1])) sessao.port = argv[i + 1];
-            else {
+            else{
                 printf("Invalid Port\n");
                 exit(1);
             }
             i++;
-        } else if (strcmp(argv[i], "-n") == 0 && i + 1 < argc) {
+        } else if (strcmp(argv[i], "-n") == 0 && i + 1 < argc){
             sessao.ip = argv[i + 1];
             i++;
         }
-        else {
+        else{
             printf("Wrong arguments\nUsage: ./user -m peerport [-n DSIP] [-p DSport]\n");
             exit(1);
         }
     }
 
-    if (sessao.peerport[0] == '\0') {
+    //Ensure the mandatory peer port was provided
+    if (sessao.peerport[0] == '\0'){
         printf("Missing -m peerport\n");
         exit(1); 
     }
 
+    //Resolve the Directory Server address for UDP communication
     memset(&hints, 0, sizeof hints);
     hints.ai_family = AF_INET; //IPv4
     hints.ai_socktype = SOCK_DGRAM; //UDP socket
@@ -222,6 +234,7 @@ int main(int argc, char *argv[]){
         exit(1); /*error*/
     }
 
+    //Initialize the peer TCP listening socket
     int fd_server = tcp_server_init(&sessao);
     if (fd_server == -1){
         printf("Error initializing TCP server\n");
@@ -229,6 +242,7 @@ int main(int argc, char *argv[]){
         exit(1);
     }
 
+    //Create a pipe to notify the server thread when to stop
     int stop_pipe[2];
     if (pipe(stop_pipe) == -1){
         perror("pipe");
@@ -243,6 +257,7 @@ int main(int argc, char *argv[]){
 
     pthread_t server_thread;
 
+    //Run the TCP server at the same time as the terminal interface
     int err = pthread_create(&server_thread, NULL, server_loop, &args);
 
     if (err != 0){
@@ -258,10 +273,12 @@ int main(int argc, char *argv[]){
 
     commands(&sessao);
 
+    //Notify the server thread by closing the pipe's write end
     close(stop_pipe[1]);
+    //Wait for the server thread to terminate
     pthread_join(server_thread, NULL);
+    //Release remaining resources
     close(stop_pipe[0]);
-    
     close(fd_server);
 
     freeaddrinfo(sessao.res);
